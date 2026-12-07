@@ -9,7 +9,7 @@
 html{scroll-behavior:smooth}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.4}
 a{color:inherit}
-header.hero{background:#161616 url("/img/fundo-topo.svg") center top/auto 100% repeat-x;color:#fff;padding:28px 16px 70px;position:relative;overflow:hidden}
+header.hero{background:#161616 url("/img/fundo-topo.svg?v=2") center top/auto 100% repeat-x;color:#fff;padding:28px 16px 70px;position:relative;overflow:hidden}
 header.hero::after{content:"";position:absolute;inset:auto -10% -60% auto;width:420px;height:420px;border-radius:50%;
   background:radial-gradient(circle,rgba(255,255,255,.08),transparent 70%)}
 .wrap{max-width:1180px;margin:0 auto;padding:0 16px}

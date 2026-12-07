@@ -68,10 +68,10 @@ def fundo_card(semente=7):
 
 
 def fundo_topo(semente=11):
-    """Topo do app: o título fica na faixa preta; os cartões de números sobrepõem a parte de baixo."""
+    """Topo do app: o título fica na faixa preta; embaixo, amarelo (atrás dos cartões de números)."""
     W, H, rnd = 2400, 180, random.Random(semente)
     p = [f'<rect width="{W}" height="{H}" fill="{AM}"/>']
-    p += faixa(150, 190, PR, W, rnd, 0)                               # preto embaixo (atrás dos cartões)
+    p += faixa(150, 190, AM, W, rnd, 0)                               # amarelo embaixo (atrás dos cartões)
     p += faixa(104, 152, VD, W, rnd, 90, comp_max=34)                 # faixa verde
     p += faixa(12, 108, PR, W, rnd, 120, comp_max=38)                 # faixa preta do título
     for x in range(120, W, 260):
