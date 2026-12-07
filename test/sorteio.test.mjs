@@ -1,0 +1,141 @@
+// Testes do motor do sorteio
+import test from "node:test";
+import assert from "node:assert/strict";
+import "../public/js/motor-sorteio.js";
+const M = globalThis.MotorSorteio;
+
+function rngSemente(s = 42) { return () => ((s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296); }
+const POS = ["Defesa", "Ala", "Meio defensivo", "Meio ofensivo", "Atacante"];
+function elenco(n, extra = {}) {
+  return Array.from({ length: n }, (_, i) => ({
+    id: i + 1, nome: "J" + (i + 1), tipo: "Fixo", pos1: POS[i % 5], pos2: null,
+    nota: 5 - (i % 9) * 0.5, jogaNoGol: false, jogouUltimo: true, ...(extra[i + 1] || {}),
+  }));
+}
+
+test("16 presentes: 2 goleiros, 7 de linha por time, 6 titulares cada", () => {
+  const js = elenco(16, { 15: { pos1: "Goleiro", nota: 4 }, 16: { pos1: "Goleiro", nota: 2 } });
+  const r = M.sortear({ jogadores: js, goleiros: [15, 16], rng: rngSemente() });
+  assert.equal(r.amarelo.linha.length, 7); assert.equal(r.preto.linha.length, 7);
+  assert.ok(r.amarelo.goleiro && r.preto.goleiro);
+  assert.equal(r.amarelo.titulares.length, 6); assert.equal(r.amarelo.reservas.length, 1);
+  assert.ok(Math.abs(r.amarelo.forca - r.preto.forca) <= 1, `diferença ${r.amarelo.forca} x ${r.preto.forca}`);
+  // goleiro mais forte vai para o time de linha mais fraco
+  const fraco = r.amarelo.forca <= r.preto.forca ? r.amarelo : r.preto;
+  assert.equal(fraco.goleiro.id, 15);
+  assert.deepEqual(r.avisos, []);
+});
+
+test("potes: os 3 melhores não caem todos no mesmo time", () => {
+  for (let s = 1; s <= 30; s++) {
+    const js = elenco(14);
+    const r = M.sortear({ jogadores: js, goleiros: [], rng: rngSemente(s), tentativas: 500 });
+    const topIds = js.slice().sort((a, b) => b.nota - a.nota).slice(0, 3).map(j => j.id);
+    const noAmarelo = r.amarelo.linha.filter(j => topIds.includes(j.id)).length;
+    assert.ok(noAmarelo >= 1 && noAmarelo <= 2, `semente ${s}: ${noAmarelo} craques no Amarelo`);
+  }
+});
+
+test("regra nunca juntos é respeitada", () => {
+  for (let s = 1; s <= 20; s++) {
+    const r = M.sortear({ jogadores: elenco(14), goleiros: [], regras: [{ a: 1, b: 2, regra: "nunca_juntos" }], rng: rngSemente(s), tentativas: 800 });
+    const a1 = r.amarelo.linha.some(j => j.id === 1), a2 = r.amarelo.linha.some(j => j.id === 2);
+    assert.notEqual(a1, a2, `semente ${s}`);
+  }
+});
+
+test("número ímpar: jogador extra vai para o time mais fraco", () => {
+  const r = M.sortear({ jogadores: elenco(15), goleiros: [], rng: rngSemente(7) });
+  const [maior, menor] = r.amarelo.linha.length > r.preto.linha.length ? [r.amarelo, r.preto] : [r.preto, r.amarelo];
+  assert.equal(maior.linha.length, 8); assert.equal(menor.linha.length, 7);
+  assert.ok(maior.media <= menor.media + 0.01, "time com um a mais tem média menor");
+});
+
+test("sem goleiro suficiente: avisa e sugere quem joga no gol", () => {
+  const js = elenco(15, { 15: { pos1: "Goleiro" }, 3: { jogaNoGol: true, nome: "Gabriel" } });
+  const r = M.sortear({ jogadores: js, goleiros: [15], rng: rngSemente(3) });
+  assert.equal(r.avisos.length, 1);
+  assert.match(r.avisos[0], /sem goleiro/);
+});
+
+test("titulares: quem jogou a semana passada primeiro, enxertos no banco", () => {
+  const linha = [
+    { id: 1, nome: "A", tipo: "Fixo", pos1: "Defesa", jogouUltimo: true, nota: 3 },
+    { id: 2, nome: "B", tipo: "Fixo", pos1: "Ala", jogouUltimo: true, nota: 3 },
+    { id: 3, nome: "C", tipo: "Fixo", pos1: "Ala", jogouUltimo: true, nota: 3 },
+    { id: 4, nome: "D", tipo: "Fixo", pos1: "Meio defensivo", jogouUltimo: true, nota: 3 },
+    { id: 5, nome: "E", tipo: "Fixo", pos1: "Atacante", jogouUltimo: false, nota: 3 },
+    { id: 6, nome: "F", tipo: "Enxerto", pos1: "Meio ofensivo", jogouUltimo: true, nota: 5 },
+    { id: 7, nome: "G", tipo: "Fixo", pos1: "Meio ofensivo", jogouUltimo: false, nota: 3 },
+    { id: 8, nome: "H", tipo: "Fixo", pos1: "Defesa", jogouUltimo: false, nota: 3 },
+  ];
+  const { titulares, reservas } = M.definirTitulares(linha, 6, rngSemente(1));
+  const ids = titulares.map(j => j.id).sort();
+  assert.ok([1, 2, 3, 4].every(i => ids.includes(i)), "os 4 que jogaram começam");
+  assert.ok(reservas.some(j => j.id === 6), "enxerto no banco");
+  // completa com fixos que faltam posição: Atacante (E) e Meio ofensivo (G) antes de outra Defesa (H)
+  assert.deepEqual(ids, [1, 2, 3, 4, 5, 7]);
+});
+
+test("sugestão para atrasado vai para o time mais fraco", () => {
+  const amarelo = [{ id: 1, nota: 5, pos1: "Ala" }, { id: 2, nota: 5, pos1: "Ala" }];
+  const preto = [{ id: 3, nota: 2, pos1: "Ala" }, { id: 4, nota: 2, pos1: "Ala" }];
+  assert.equal(M.sugerirTime({ id: 9, nota: 3, pos1: "Ala" }, amarelo, preto), "Preto");
+});
+
+test("regras preferenciais: seguidas quando não custam equilíbrio", () => {
+  for (let s = 1; s <= 15; s++) {
+    const iguais = elenco(14).map(j => ({ ...j, nota: 3, pos1: "Ala" }));
+    const r = M.sortear({ jogadores: iguais, goleiros: [], rng: rngSemente(s), tentativas: 800,
+      regras: [{ a: 1, b: 2, regra: "pref_juntos" }, { a: 3, b: 4, regra: "pref_separados" }] });
+    const amarelo = id => r.amarelo.linha.some(j => j.id === id);
+    assert.equal(amarelo(1), amarelo(2), `semente ${s}: 1 e 2 deviam ficar juntos`);
+    assert.notEqual(amarelo(3), amarelo(4), `semente ${s}: 3 e 4 deviam ficar separados`);
+    assert.ok(!r.avisos.some(a => a.includes("preferencial")));
+  }
+});
+
+test("regras preferenciais: quebradas quando deixariam os times desequilibrados", () => {
+  const js = [5, 5, 1, 1, 1, 1, 1, 1].map((nota, i) => ({ id: i + 1, nome: "J" + (i + 1), tipo: "Fixo", pos1: "Ala", pos2: null, nota, jogaNoGol: false, jogouUltimo: true }));
+  for (let s = 1; s <= 10; s++) {
+    const r = M.sortear({ jogadores: js, goleiros: [], rng: rngSemente(s), tentativas: 500, linhaPorTime: 4, regras: [{ a: 1, b: 2, regra: "pref_juntos" }] });
+    const amarelo = id => r.amarelo.linha.some(j => j.id === id);
+    assert.notEqual(amarelo(1), amarelo(2), `semente ${s}: craques separados para equilibrar`);
+    assert.ok(r.avisos.some(a => a.includes("regra preferencial")));
+  }
+  // a obrigatória continua sendo cumprida mesmo desequilibrando
+  const r = M.sortear({ jogadores: js, goleiros: [], rng: rngSemente(3), tentativas: 500, linhaPorTime: 4, regras: [{ a: 1, b: 2, regra: "sempre_juntos" }] });
+  assert.equal(r.amarelo.linha.some(j => j.id === 1), r.amarelo.linha.some(j => j.id === 2));
+});
+
+test("time fixo, grupo, enxertos espalhados e rodízio do banco", () => {
+  for (let s = 1; s <= 10; s++) {
+    const r = M.sortear({ jogadores: elenco(14), goleiros: [], rng: rngSemente(s), tentativas: 800,
+      regras: [{ a: 5, regra: "sempre_preto" }, { a: 1, b: 2, ids: [1, 2, 3], regra: "grupo_espalhado" }] });
+    assert.ok(r.preto.linha.some(j => j.id === 5), `semente ${s}: 5 no Preto`);
+    const noAmarelo = [1, 2, 3].filter(id => r.amarelo.linha.some(j => j.id === id)).length;
+    assert.ok(noAmarelo >= 1 && noAmarelo <= 2, `semente ${s}: grupo espalhado`);
+  }
+  // enxertos: com a opção ligada, ficam divididos
+  const conv = elenco(14).map(j => ({ ...j, nota: 3, pos1: "Ala", tipo: j.id <= 4 ? "Enxerto" : "Fixo" }));
+  for (let s = 1; s <= 10; s++) {
+    const r = M.sortear({ jogadores: conv, goleiros: [], rng: rngSemente(s), tentativas: 800, dividirConvidados: 1 });
+    const cA = r.amarelo.linha.filter(j => j.tipo === "Enxerto").length;
+    assert.equal(cA, 2, `semente ${s}: ${cA} enxertos no Amarelo`);
+  }
+  // rodízio: quem foi reserva entra de titular
+  const linha = elenco(7).map(j => ({ ...j, pos1: "Ala", foiReserva: j.id === 7 }));
+  for (let s = 1; s <= 10; s++) {
+    const t = M.definirTitulares(linha, 6, rngSemente(s), true);
+    assert.ok(t.titulares.some(j => j.id === 7), `semente ${s}`);
+  }
+});
+
+test("pé preferencial: com notas iguais, os canhotos ficam divididos", () => {
+  for (let s = 1; s <= 12; s++) {
+    const js = elenco(12).map(j => ({ ...j, nota: 3, pos1: "Ala", pe: j.id <= 2 ? "Canhoto" : j.id === 3 ? "Ambidestro" : "Destro" }));
+    const r = M.sortear({ jogadores: js, goleiros: [], rng: rngSemente(s), tentativas: 800 });
+    const cA = r.amarelo.linha.filter(j => j.pe === "Canhoto").length;
+    assert.equal(cA, 1, `semente ${s}: ${cA} canhotos no Amarelo`);
+  }
+});

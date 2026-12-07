@@ -1,0 +1,512 @@
+/* App Jarango — navegação, login (celular + PIN) e área do administrador */
+
+async function API(metodo, url, dados) {
+  const r = await fetch(url, {
+    method: metodo, credentials: "same-origin",
+    headers: dados ? { "content-type": "application/json" } : {},
+    body: dados ? JSON.stringify(dados) : undefined,
+  });
+  let j = {};
+  try { j = await r.json(); } catch (e) {}
+  if (!r.ok) { const e = new Error(j.erro || `Erro ${r.status}`); e.status = r.status; throw e; }
+  return j;
+}
+
+let EU = null;
+const ABAS = ["hoje", "cards", "votar", "classif", "goleiros", "completo", "destaques", "jogos", "entrar", "admin"];
+
+/* ---------------------------------------------------------------- navegação */
+function abrirAba(t) {
+  if (!ABAS.includes(t)) t = "classif";
+  if (t === "admin" && !(EU && EU.papel === "admin")) t = EU ? "classif" : "entrar";
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  document.querySelectorAll("section.tab").forEach(s => s.classList.toggle("on", s.id === "t-" + t));
+  history.replaceState(null, "", "#" + t);
+  if (t === "entrar") renderEntrar();
+  if (t === "admin") renderAdmin();
+  if (t === "cards") renderCards();
+  if (t === "votar") renderVotar();
+}
+$("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) abrirAba(b.dataset.t); });
+
+/* ---------------------------------------------------------------- conta */
+async function carregarEu() {
+  try { const r = await API("GET", "/api/eu"); EU = r.id ? r : null; } catch (e) { EU = null; }
+  $("#tab-admin").hidden = !(EU && EU.papel === "admin");
+  atualizarSelo();
+  $("#conta").innerHTML = EU
+    ? `<div class="quem">Olá,<b>${esc(EU.nome)}</b></div><button class="btn-claro" onclick="sair()">Sair</button>`
+    : `<button class="btn-claro" onclick="abrirAba('entrar')">Entrar</button>`;
+}
+async function sair() {
+  await API("POST", "/api/auth/sair").catch(() => {});
+  await carregarEu();
+  abrirAba("classif");
+}
+
+/* ---------------------------------------------------------------- entrar */
+const LOGIN = { etapa: "celular", celular: localStorage.getItem("jarango-celular") || "", nome: "", jogadores: [], msg: "" };
+
+function renderEntrar() {
+  const L = LOGIN, msg = L.msg ? `<div class="msg ${L.msgTipo || "err"}">${esc(L.msg)}</div>` : "";
+  const trocar = `<button class="link" onclick="LOGIN.etapa='celular';LOGIN.msg='';renderEntrar()">Usar outro celular</button>`;
+  let h = "";
+  if (L.etapa === "celular") {
+    h = `<h2>Entrar</h2><p class="note">Use o celular cadastrado no grupo.</p>
+      <label class="campo"><span>Celular com DDD</span><input id="in-cel" type="tel" inputmode="tel" autocomplete="tel" placeholder="51 99999-8888" value="${esc(L.celular)}"></label>
+      <button class="btn" id="bt-go" onclick="loginCelular()">Continuar</button>${msg}`;
+  } else if (L.etapa === "vincular") {
+    h = `<h2>Primeiro acesso do administrador</h2><p class="note">Este celular é de administrador e ainda não está ligado a um jogador. Quem é você?</p>
+      <label class="campo"><span>Jogador</span><select id="in-jog">${L.jogadores.map(j => `<option value="${j.id}">${esc(j.nome)}</option>`).join("")}</select></label>
+      <button class="btn" onclick="loginVincular()">Confirmar</button>${trocar}${msg}`;
+  } else if (L.etapa === "criar_pin") {
+    h = `<h2>Olá, ${esc(L.nome)}!</h2><p class="note">Crie um PIN de 4 números. Você vai usá-lo para entrar.</p>
+      <label class="campo"><span>PIN</span><input id="in-pin" class="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
+      <label class="campo"><span>Repita o PIN</span><input id="in-pin2" class="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
+      <button class="btn" onclick="loginCriarPin()">Criar PIN</button>${trocar}${msg}`;
+  } else if (L.etapa === "pin") {
+    h = `<h2>Olá, ${esc(L.nome)}!</h2>
+      <label class="campo"><span>Seu PIN</span><input id="in-pin" class="pin" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password"></label>
+      <button class="btn" onclick="loginEntrar()">Entrar</button>${trocar}
+      <p class="note">Esqueceu o PIN? Peça ao administrador para resetar o seu acesso.</p>${msg}`;
+  } else if (L.etapa === "aguardando") {
+    h = `<h2>Quase lá, ${esc(L.nome)}!</h2>
+      <div class="msg info">Seu acesso foi enviado para aprovação do administrador. Quando ele aprovar, entre com o seu celular e o PIN.</div>
+      <button class="btn sec" style="margin-top:12px" onclick="LOGIN.etapa='pin';LOGIN.msg='';renderEntrar()">Já fui aprovado, quero entrar</button>${trocar}`;
+  }
+  $("#entrar").innerHTML = h;
+  const foco = $("#in-pin") || $("#in-cel");
+  if (foco) { foco.focus(); foco.addEventListener("keydown", e => { if (e.key === "Enter") foco.closest(".entrar").querySelector(".btn").click(); }); }
+}
+async function etapaLogin(promessa) {
+  try {
+    const r = await promessa;
+    Object.assign(LOGIN, { etapa: r.etapa, nome: r.nome || LOGIN.nome, jogadores: r.jogadores || [], msg: "" });
+    if (r.etapa === "ok") { await carregarEu(); abrirAba(EU && EU.papel === "admin" ? "admin" : "classif"); return; }
+  } catch (e) { LOGIN.msg = e.message; LOGIN.msgTipo = "err"; }
+  renderEntrar();
+}
+function loginCelular() {
+  LOGIN.celular = $("#in-cel").value.trim();
+  localStorage.setItem("jarango-celular", LOGIN.celular);
+  etapaLogin(API("POST", "/api/auth/celular", { celular: LOGIN.celular }));
+}
+const loginVincular = () => etapaLogin(API("POST", "/api/auth/vincular", { celular: LOGIN.celular, jogador_id: $("#in-jog").value }));
+function loginCriarPin() {
+  const p1 = $("#in-pin").value, p2 = $("#in-pin2").value;
+  if (!/^\d{4}$/.test(p1)) { LOGIN.msg = "O PIN deve ter 4 números."; return renderEntrar(); }
+  if (p1 !== p2) { LOGIN.msg = "Os dois PINs não são iguais."; return renderEntrar(); }
+  etapaLogin(API("POST", "/api/auth/criar-pin", { celular: LOGIN.celular, pin: p1 }));
+}
+const loginEntrar = () => etapaLogin(API("POST", "/api/auth/entrar", { celular: LOGIN.celular, pin: $("#in-pin").value }));
+
+/* ---------------------------------------------------------------- administração */
+const ADM = { aba: "sorteio" };
+const POSICOES = ["Goleiro", "Defesa", "Ala", "Meio defensivo", "Meio ofensivo", "Atacante"];
+const dataHora = s => s ? new Date(s.replace(" ", "T") + (s.includes("T") ? "" : "Z")).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
+const formatarCel = c => c ? c.replace(/^(\d{2})(\d{4,5})(\d{4})$/, "($1) $2-$3") : "";
+
+async function renderAdmin(aba) {
+  if (aba) ADM.aba = aba;
+  let pend = 0;
+  try { pend = (await API("GET", "/api/admin/acessos")).acessos.filter(a => a.status === "pendente").length; } catch (e) {}
+  const sub = [["sorteio", "🎲 Sorteio"], ["lancar", "🗓️ Lançar jogo"], ["acessos", "🔑 Acessos" + (pend ? `<span class="cnt">${pend}</span>` : "")], ["votacoes", "🗳️ Votações"], ["jogadores", "👥 Jogadores"], ["fotos", "📸 Fotos"], ["notas", "⭐ Notas"],
+    ["regras", "🔀 Regras do sorteio"], ["config", "⚙️ Configurações"], ["log", "📜 Registro"]];
+  $("#admin").innerHTML = `<h2>Administração</h2>
+    <div class="subtabs">${sub.map(([k, t]) => `<button class="${ADM.aba === k ? "on" : ""}" onclick="renderAdmin('${k}')">${t}</button>`).join("")}</div>
+    <div id="adm-corpo"><div class="note">Carregando…</div></div>`;
+  const c = $("#adm-corpo");
+  try {
+    if (ADM.aba === "sorteio") await SR.montar(c, API);
+    if (ADM.aba === "lancar") await LC.montar(c, API);
+    if (ADM.aba === "notas") await admNotas(c);
+    if (ADM.aba === "votacoes") await admVotacoes(c);
+    if (ADM.aba === "fotos") await admFotos(c);
+    if (ADM.aba === "acessos") await admAcessos(c);
+    if (ADM.aba === "jogadores") await admJogadores(c);
+    if (ADM.aba === "regras") await admRegras(c);
+    if (ADM.aba === "config") await admConfig(c);
+    if (ADM.aba === "log") await admLog(c);
+  } catch (e) { c.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+async function admAcessos(c) {
+  const { acessos } = await API("GET", "/api/admin/acessos");
+  const st = a => !a.status ? `<span class="pill">sem acesso</span>`
+    : `<span class="pill ${a.status}">${a.status}</span>${a.papel === "admin" ? ' <span class="pill admin">admin</span>' : ""}${a.status !== "bloqueado" && !a.tem_pin ? ' <span class="pill">PIN resetado</span>' : ""}`;
+  const bt = (id, acao, txt, cls = "sec") => `<button class="btn ${cls} peq" onclick="admAcesso(${id},'${acao}','${txt}')">${txt}</button>`;
+  const acoes = a => !a.status ? "" : [
+    a.status === "pendente" && bt(a.id, "aprovar", "Aprovar", "ok"),
+    a.status === "aprovado" && a.tem_pin && bt(a.id, "resetar", "Resetar PIN"),
+    a.status === "bloqueado" ? bt(a.id, "desbloquear", "Desbloquear") : bt(a.id, "bloquear", "Bloquear", "perigo"),
+    a.status === "aprovado" && (a.papel === "admin" ? bt(a.id, "tornar-jogador", "Tirar admin") : bt(a.id, "tornar-admin", "Tornar admin")),
+  ].filter(Boolean).join(" ");
+  const semCel = acessos.filter(a => !a.celular).length;
+  c.innerHTML = `<div class="card">
+    <p class="note">Jogadores entram com o celular cadastrado e um PIN de 4 números. Novos acessos ficam <b>pendentes</b> até você aprovar.
+      ${semCel ? `<br>${semCel} jogadores ainda não têm celular cadastrado (aba Jogadores).` : ""}</p>
+    <div class="tbl"><table class="lista-adm"><thead><tr><th>Jogador</th><th>Celular</th><th>Status</th><th>Último acesso</th><th></th></tr></thead><tbody>
+    ${acessos.map(a => `<tr><td><b class="${a.tipo === "Enxerto" ? "conv" : ""}">${esc(a.nome)}</b></td><td>${formatarCel(a.celular) || '<span class="note">—</span>'}</td>
+      <td>${st(a)}</td><td>${dataHora(a.ultimo_acesso)}</td><td class="acoes">${acoes(a)}</td></tr>`).join("")}
+    </tbody></table></div></div>`;
+}
+async function admAcesso(id, acao, txt) {
+  if (["bloquear", "resetar", "tornar-admin"].includes(acao) && !confirm(`${txt}?`)) return;
+  try { await API("POST", `/api/admin/acessos/${id}/${acao}`); } catch (e) { alert(e.message); }
+  renderAdmin("acessos");
+}
+
+async function admJogadores(c, editar) {
+  const { jogadores } = await API("GET", "/api/admin/jogadores");
+  const j = editar ? jogadores.find(x => x.id === editar) : null;
+  const opt = (v, lista, vazio = "—") => `<option value="">${vazio}</option>` + lista.map(x => `<option ${x === v ? "selected" : ""}>${x}</option>`).join("");
+  c.innerHTML = `<div class="card" id="form-jog">
+      <h3>${j ? "Editar " + esc(j.nome) : "Novo jogador"}</h3>
+      <div class="form-grid">
+        <label class="campo"><span>Nome</span><input id="fj-nome" value="${esc(j?.nome || "")}"></label>
+        <label class="campo"><span>Tipo</span><select id="fj-tipo">${["Fixo", "Enxerto"].map(t => `<option ${j?.tipo === t ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="campo"><span>Celular com DDD</span><input id="fj-cel" type="tel" value="${esc(formatarCel(j?.celular))}" placeholder="51 99999-8888"></label>
+        <label class="campo"><span>Posição principal</span><select id="fj-p1">${opt(j?.pos_principal, POSICOES)}</select></label>
+        <label class="campo"><span>Posição secundária</span><select id="fj-p2">${opt(j?.pos_secundaria, POSICOES)}</select></label>
+        <label class="campo"><span>Pé preferencial</span><select id="fj-pe">${opt(j?.pe, PES)}</select></label>
+        <label class="campo"><span>Card (enxerto frequente)?</span><select id="fj-card"><option value="0">Não</option><option value="1" ${j?.card_convidado ? "selected" : ""}>Sim</option></select></label>
+        <label class="campo"><span>Também joga no gol?</span><select id="fj-gol"><option value="0">Não</option><option value="1" ${j?.joga_no_gol ? "selected" : ""}>Sim</option></select></label>
+        <label class="campo"><span>Situação</span><select id="fj-ativo"><option value="1">Ativo</option><option value="0" ${j && !j.ativo ? "selected" : ""}>Inativo</option></select></label>
+      </div>
+      <div style="margin-top:12px;display:flex;gap:8px">
+        <button class="btn ok" onclick="admSalvarJogador(${j ? j.id : "null"})">Salvar</button>
+        ${j ? `<button class="btn sec" onclick="renderAdmin('jogadores')">Cancelar</button>` : ""}
+      </div><div id="fj-msg"></div>
+    </div>
+    <div class="card" style="margin-top:14px"><div class="tbl"><table class="lista-adm">
+      <thead><tr><th>Jogador</th><th>Tipo</th><th>Celular</th><th>Posições</th><th>Pé</th><th>Jogos</th><th></th></tr></thead><tbody>
+      ${jogadores.map(x => `<tr style="${x.ativo ? "" : "opacity:.5"}"><td><b class="${x.tipo === "Enxerto" ? "conv" : ""}">${esc(x.nome)}</b></td><td>${x.tipo}</td>
+        <td>${formatarCel(x.celular) || '<span class="note">—</span>'}</td><td>${[x.pos_principal, x.pos_secundaria].filter(Boolean).join(" / ") || '<span class="note">—</span>'}${x.joga_no_gol && x.pos_principal !== "Goleiro" ? " · 🧤" : ""}</td>
+        <td><select class="pe-sel" onchange="admPe(${x.id}, this)">${opt(x.pe, PES)}</select></td>
+        <td>${x.jogos}</td><td class="acoes"><button class="btn sec peq" onclick="admJogadores($('#adm-corpo'),${x.id});scrollTo(0,0)">Editar</button></td></tr>`).join("")}
+      </tbody></table></div></div>`;
+}
+const PES = ["Destro", "Canhoto", "Ambidestro"];
+async function admPe(id, sel) {
+  try { await API("PUT", `/api/admin/jogadores/${id}/pe`, { pe: sel.value }); sel.classList.add("salvo"); setTimeout(() => sel.classList.remove("salvo"), 900); CARDS.dados = null; }
+  catch (e) { alert(e.message); }
+}
+async function admSalvarJogador(id) {
+  const b = { nome: $("#fj-nome").value, tipo: $("#fj-tipo").value, celular: $("#fj-cel").value, pos_principal: $("#fj-p1").value,
+    pos_secundaria: $("#fj-p2").value, joga_no_gol: $("#fj-gol").value === "1", card_convidado: $("#fj-card").value === "1", pe: $("#fj-pe").value, ativo: $("#fj-ativo").value === "1" };
+  try {
+    await API(id ? "PUT" : "POST", "/api/admin/jogadores" + (id ? "/" + id : ""), b);
+    await renderAdmin("jogadores");
+    $("#fj-msg").innerHTML = `<div class="msg ok">Salvo.</div>`;
+  } catch (e) { $("#fj-msg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+async function admNotas(c) {
+  const [{ jogadores }, cd] = await Promise.all([API("GET", "/api/admin/jogadores"), API("GET", "/api/cards")]);
+  const geral = Object.fromEntries((cd.cards || []).map(x => [x.id, x]));
+  const ativos = jogadores.filter(j => j.ativo);
+  const opts = v => ["", 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5].map(n => `<option value="${n}" ${String(v ?? "") === String(n) ? "selected" : ""}>${n === "" ? "—" : String(n).replace(".", ",")}</option>`).join("");
+  const comNota = ativos.filter(j => j.nota_ajuste != null);
+  c.innerHTML = `<div class="card">
+    <p class="note"><b>Nota inicial</b> (1 a 5): ponto de partida de cada jogador. Só você vê. Ela é usada enquanto o jogador não tem
+      atributos avaliados nem votos das rodadas; depois disso a <b>nota geral</b> (0 a 99) passa a vir da votação do grupo (60%) e dos números dos jogos.
+      O sorteio usa a nota geral. ${comNota.length} de ${ativos.length} com nota inicial.</p>
+    <div class="tbl"><table class="lista-adm"><thead><tr><th>Jogador</th><th>Posições</th><th>Jogos</th><th>Nota inicial</th><th>Nota geral</th></tr></thead><tbody>
+      ${ativos.map(j => `<tr><td><b class="${j.tipo === "Enxerto" ? "conv" : ""}">${esc(j.nome)}</b></td>
+        <td>${[j.pos_principal, j.pos_secundaria].filter(Boolean).join(" / ") || '<span class="note">—</span>'}</td><td>${j.jogos}</td>
+        <td><select class="nota-sel" data-id="${j.id}">${opts(j.nota_ajuste)}</select></td>
+        <td>${geral[j.id] ? `<span class="pill-faixa ${geral[j.id].faixa}">${geral[j.id].overall ?? "–"}</span>` : "–"}</td></tr>`).join("")}
+    </tbody></table></div>
+    <button class="btn ok" style="margin-top:12px" onclick="admSalvarNotas()">Salvar notas</button><div id="nt-msg"></div></div>`;
+}
+async function admSalvarNotas() {
+  const notas = [...document.querySelectorAll(".nota-sel")].map(s => ({ id: +s.dataset.id, nota: s.value }));
+  try { await API("PUT", "/api/admin/notas", { notas }); CARDS.dados = null; await renderAdmin("notas"); $("#nt-msg").innerHTML = `<div class="msg ok">Notas salvas.</div>`; }
+  catch (e) { $("#nt-msg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+/* ---------------------------------------------------------------- votações (admin) */
+async function admVotacoes(c) {
+  const [v, cfg, jg] = await Promise.all([API("GET", "/api/admin/votacoes"), API("GET", "/api/admin/config"), API("GET", "/api/admin/jogadores")]);
+  const total = typeof S !== "undefined" && S ? S.total : 0;
+  const convs = jg.jogadores.filter(j => j.ativo && j.tipo === "Enxerto").sort((a, b) => b.jogos - a.jogos || a.nome.localeCompare(b.nome, "pt-BR"));
+  const fixos = jg.jogadores.filter(j => j.ativo && j.tipo === "Fixo").length;
+  const conf = Object.fromEntries(cfg.config.map(x => [x.chave, x.valor]));
+  const publico = conf.cards_publicos === "1";
+  const fmt = iso => iso ? new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+  const dt = d => d.split("-").reverse().join("/");
+  const sit = { aberta: '<span class="pill ok">aberta</span>', encerrada: '<span class="pill">encerrada</span>', sem: '<span class="pill">sem votação</span>' };
+  const ciclo = v.ciclos[0];
+  c.innerHTML = `
+  <div class="card"><h3>Cards</h3>
+    <p class="note">${publico ? "Os cards estão <b>liberados para todos</b>." : "Os cards estão <b>visíveis só para você</b>. Confira as notas e as fotos antes de liberar."}</p>
+    <button class="btn ${publico ? "sec" : "ok"}" onclick="admCardsPublicos(${publico ? 0 : 1})">${publico ? "Esconder cards" : "Liberar cards para todos"}</button>
+    <button class="btn sec" onclick="abrirAba('cards')">Ver cards</button>
+    <h4>Quem tem card</h4>
+    <p class="note">Os ${fixos} fixos têm card. Marque os enxertos que jogam com frequência para eles terem card também
+      (e entrarem na avaliação de atributos). Os outros enxertos continuam recebendo notas das rodadas e entrando no sorteio.</p>
+    <div class="cv-lista">${convs.map(j => `<label class="cv-item ${j.card_convidado ? "on" : ""}"><input type="checkbox" ${j.card_convidado ? "checked" : ""} onchange="admCardConvidado(${j.id}, this.checked)">
+      <span class="conv">${esc(j.nome)}</span><small>${j.jogos} jogo${j.jogos === 1 ? "" : "s"}${total ? ` · ${Math.round(100 * j.jogos / total)}%` : ""}</small></label>`).join("")}</div></div>
+  <div class="card"><h3>Notas das rodadas</h3>
+    <p class="note">Ao finalizar um jogo em “Lançar jogo”, a votação abre sozinha por ${v.config.votacao_prazo_horas} horas. Só os fixos que jogaram votam.
+      A nota só conta depois que a votação encerra. Você vê quem falta votar, nunca o voto de ninguém.</p>
+    <div class="tbl"><table class="lista-adm"><thead><tr><th>Jogo</th><th>Situação</th><th>Votaram</th><th>Faltam</th><th></th></tr></thead><tbody>
+    ${v.jogos.map(j => `<tr><td><b>${dt(j.data)}</b></td><td>${sit[j.situacao]}${j.situacao === "aberta" ? `<br><small class="note">até ${fmt(j.votacao_ate)}</small>` : ""}</td>
+      <td>${j.votaram} de ${j.eleitores}</td><td><small>${j.situacao === "aberta" ? esc(j.faltam.join(", ")) || "ninguém 🎉" : ""}</small></td>
+      <td class="acoes">${j.situacao === "aberta"
+        ? `<button class="btn sec peq" onclick="admVotacao(${j.id},'encerrar')">Encerrar</button> <button class="btn sec peq" onclick="admAvisoWhats('${j.data}','${j.votacao_ate}')">📋 Aviso</button>`
+        : `<button class="btn sec peq" onclick="admVotacao(${j.id},'abrir')">${j.situacao === "sem" ? "Abrir votação" : "Reabrir"}</button>`}</td></tr>`).join("")}
+    </tbody></table></div></div>
+  <div class="card"><h3>Avaliação de atributos</h3>
+    <p class="note">Os fixos avaliam os 6 atributos de cada jogador (1 a 5). O resultado vira os atributos do card e entra na nota geral quando a avaliação encerra.
+      Você escolhe até quando fica aberta (ou deixa sem prazo e encerra quando quiser); a ideia é repetir a cada ${v.config.revisao_atributos_meses} meses.</p>
+    ${ciclo ? `<p><b>${ciclo.situacao === "aberto" ? "Aberta" : "Última"}:</b> ${fmt(ciclo.inicio)} a ${ciclo.fim.startsWith("9999") ? "quando você encerrar" : fmt(ciclo.fim)} · ${ciclo.votantes} votante(s) · ${ciclo.avaliacoes} avaliações de jogador</p>
+      ${ciclo.situacao === "aberto" ? `<p class="note">Ainda não avaliaram ninguém: ${esc(ciclo.faltam.join(", ")) || "todos já começaram 🎉"}</p>` : ""}` : `<p class="note">Nenhuma avaliação feita ainda. A primeira define o ponto de partida dos cards.</p>`}
+    ${ciclo && ciclo.situacao === "aberto"
+      ? `${campoPrazo(ciclo.fim)}
+         <button class="btn sec" onclick="admCiclo('prazo', ${ciclo.id})">Mudar prazo</button>
+         <button class="btn sec" onclick="admCiclo('encerrar', ${ciclo.id})">Encerrar avaliação agora</button>
+         <button class="btn sec" onclick="admAvisoCiclo('${ciclo.fim}')">📋 Aviso para o WhatsApp</button>`
+      : `${campoPrazo(null)}<button class="btn ok" onclick="admCiclo('abrir')">Abrir avaliação de atributos</button>`}
+    <div id="vt-adm-msg"></div></div>`;
+}
+async function admCardConvidado(id, on) {
+  try { await API("PUT", `/api/admin/jogadores/${id}/card`, { card: on ? 1 : 0 }); CARDS.dados = null; renderAdmin("votacoes"); } catch (e) { alert(e.message); }
+}
+async function admCardsPublicos(v) { await API("PUT", "/api/admin/config", { cards_publicos: v }); CARDS.dados = null; renderAdmin("votacoes"); }
+async function admVotacao(id, acao) {
+  if (acao === "encerrar" && !confirm("Encerrar a votação agora? As notas passam a contar e ninguém mais vota neste jogo.")) return;
+  try {
+    await API("POST", `/api/admin/votacoes/${id}/${acao}`); CARDS.dados = null; renderAdmin("votacoes");
+    if (acao === "encerrar" && typeof iniciarEstatisticas === "function") iniciarEstatisticas();
+  } catch (e) { alert(e.message); }
+}
+function campoPrazo(fimAtual) {
+  const sem = fimAtual && fimAtual.startsWith("9999");
+  let dia = "";
+  if (fimAtual && !sem) { const d = new Date(fimAtual); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); dia = d.toISOString().slice(0, 10); }
+  if (!fimAtual) { const d = new Date(Date.now() + 7 * 86400000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); dia = d.toISOString().slice(0, 10); }
+  return `<div class="form-grid" style="margin:8px 0">
+    <label class="campo"><span>Aberta até (fim do dia)</span><input type="date" id="ci-fim" value="${dia}" ${sem ? "disabled" : ""}></label>
+    <label class="campo"><span>&nbsp;</span><span class="chk"><input type="checkbox" id="ci-sem" ${sem ? "checked" : ""} onchange="$('#ci-fim').disabled=this.checked"> Sem prazo — eu encerro quando quiser</span></label></div>`;
+}
+function prazoEscolhido() {
+  if ($("#ci-sem").checked) return { semPrazo: true };
+  const v = $("#ci-fim").value;
+  if (!v) throw new Error("Escolha a data ou marque “sem prazo”.");
+  const [y, m, d] = v.split("-").map(Number);
+  return { fim: new Date(y, m - 1, d, 23, 59, 0).toISOString() };
+}
+async function admCiclo(acao, id) {
+  try {
+    if (acao === "abrir") { const p = prazoEscolhido(); if (!confirm("Abrir a avaliação de atributos para todos os fixos?")) return; await API("POST", "/api/admin/ciclos", p); }
+    else if (acao === "prazo") { await API("POST", `/api/admin/ciclos/${id}/prazo`, prazoEscolhido()); }
+    else { if (!confirm("Encerrar a avaliação agora? Os atributos passam a valer nos cards.")) return; await API("POST", `/api/admin/ciclos/${id}/encerrar`); }
+    CARDS.dados = null; renderAdmin("votacoes");
+  } catch (e) { $("#vt-adm-msg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+async function copiarTexto(t) { try { await navigator.clipboard.writeText(t); alert("Texto copiado. Cole no grupo do WhatsApp."); } catch (e) { prompt("Copie o texto:", t); } }
+function admAvisoWhats(data, ate) {
+  const d = data.split("-").reverse().join("/"), f = new Date(ate).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  copiarTexto(`🗳️ *Votação do jogo de ${d} aberta!*\nQuem jogou dá nota de 1 a 5 para os outros (anônimo).\nVale até ${f}.\n👉 ${location.origin}/#votar`);
+}
+function admAvisoCiclo(ate) {
+  const f = ate.startsWith("9999") ? "o fim da avaliação (vou avisar)" : new Date(ate).toLocaleString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  copiarTexto(`🃏 *Avaliação de atributos aberta!*\nAvalie Finalização, Passe, Drible, Defesa, Velocidade e Físico (goleiros têm os deles) de quem você conhece, de 1 a 5. É anônimo e vira o card de cada um.\nVale até ${f}.\n👉 ${location.origin}/#votar`);
+}
+
+/* ---------------------------------------------------------------- fotos (admin) */
+const FT = { img: null, id: null, zoom: 1, x: 0, y: 0, cards: {}, verso: false };
+async function admFotos(c) {
+  const [{ jogadores }, cd] = await Promise.all([API("GET", "/api/admin/jogadores"), API("GET", "/api/cards").catch(() => ({}))]);
+  FT.cards = Object.fromEntries((cd.cards || []).map(x => [x.id, x]));
+  const ativos = jogadores.filter(j => j.ativo);
+  c.innerHTML = `<div class="card"><p class="note">Toque em um jogador para tirar ou escolher a foto. Você ajusta o zoom e a posição vendo o card.
+    Dica: fundo liso, do peito para cima, de frente. ${ativos.filter(j => j.foto).length} de ${ativos.length} com foto.</p>
+    <input type="file" id="ft-arq" accept="image/*" hidden onchange="ftArquivo(this)">
+    <div class="ft-grade">${ativos.map(j => `<button class="ft-item" onclick="ftEscolher(${j.id})">
+      ${j.foto ? `<div class="ft-img" style="background-image:url('${esc(j.foto)}')"></div>` : `<div class="ft-img vazio">${esc(iniciais(j.nome))}</div>`}
+      <span class="${j.tipo === "Enxerto" ? "conv" : ""}">${esc(j.nome)}</span></button>`).join("")}</div></div>
+    <div id="ft-editor"></div>`;
+  FT.jogadores = ativos;
+}
+function ftEscolher(id) { FT.id = id; const i = $("#ft-arq"); i.value = ""; i.click(); }
+function ftArquivo(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => { FT.img = img; FT.zoom = 1; FT.x = 0; FT.y = 0; FT.verso = false; ftEditor(); };
+  img.onerror = () => alert("Não consegui abrir essa imagem. Tente uma foto JPG ou PNG.");
+  img.src = URL.createObjectURL(f);
+}
+function ftCardBase() {
+  const j = FT.jogadores.find(x => x.id === FT.id);
+  return FT.cards[j.id] || { id: j.id, nome: j.nome, tipo: j.tipo, pos1: j.pos_principal, pos2: j.pos_secundaria, goleiro: j.pos_principal === "Goleiro",
+    overall: null, faixa: "padrao", atributos: null, rodadas: [], serie: [] };
+}
+function ftEditor() {
+  const j = FT.jogadores.find(x => x.id === FT.id);
+  $("#ft-editor").innerHTML = `<div class="card"><h3>Foto de ${esc(j.nome)}</h3>
+    <p class="note">Arraste a foto no card ou use os controles. O que aparece aqui é exatamente como vai ficar.</p>
+    <div class="ft-prev" id="ft-prev"></div>
+    <canvas id="ft-canvas" width="480" height="507" hidden></canvas>
+    <label class="campo"><span>Zoom</span><input type="range" id="ft-zoom" min="1" max="3" step="0.02" value="${FT.zoom}" oninput="FT.zoom=+this.value;ftDesenhar()"></label>
+    <label class="campo"><span>Esquerda ↔ direita</span><input type="range" id="ft-x" min="-1" max="1" step="0.01" value="${FT.x}" oninput="FT.x=+this.value;ftDesenhar()"></label>
+    <label class="campo"><span>Cima ↕ baixo</span><input type="range" id="ft-y" min="-1" max="1" step="0.01" value="${FT.y}" oninput="FT.y=+this.value;ftDesenhar()"></label>
+    <div class="form-grid"><button class="btn sec" id="ft-virar" onclick="FT.verso=!FT.verso;this.textContent=FT.verso?'↻ Ver frente':'↻ Ver verso';ftDesenhar()">↻ Ver verso</button>
+      <button class="btn sec" onclick="$('#ft-editor').innerHTML=''">Cancelar</button>
+      ${j.foto ? `<button class="btn sec" onclick="ftExcluir()">Remover foto</button>` : ""}
+      <button class="btn ok" onclick="ftSalvar()">Salvar foto</button></div><div id="ft-msg"></div></div>`;
+  ftDesenhar();
+  ftArrastar();
+  $("#ft-editor").scrollIntoView({ behavior: "smooth" });
+}
+let ftQuadro = 0;
+function ftDesenhar() {
+  const cv = $("#ft-canvas"), g = cv.getContext("2d"), im = FT.img;
+  const base = Math.max(cv.width / im.width, cv.height / im.height) * FT.zoom;
+  const w = im.width * base, h = im.height * base;
+  const dx = (cv.width - w) / 2 - FT.x * Math.max(0, (w - cv.width) / 2);
+  const dy = (cv.height - h) / 2 - FT.y * Math.max(0, (h - cv.height) / 2);
+  g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+  g.drawImage(im, dx, dy, w, h);
+  cancelAnimationFrame(ftQuadro);
+  ftQuadro = requestAnimationFrame(() => {
+    const c = { ...ftCardBase(), foto: cv.toDataURL("image/jpeg", 0.8) };
+    const escala = Math.min(1, (window.innerWidth - 60) / 300);
+    $("#ft-prev").innerHTML = cardHTML(c, escala).replace("onclick=\"this.classList.toggle('virado')\"", "");
+    if (FT.verso) $("#ft-prev .cd").classList.add("virado");
+  });
+}
+function ftArrastar() {
+  const alvo = $("#ft-prev");
+  let ini = null;
+  alvo.onpointerdown = e => { ini = { px: e.clientX, py: e.clientY, x: FT.x, y: FT.y }; alvo.setPointerCapture(e.pointerId); };
+  alvo.onpointermove = e => {
+    if (!ini || FT.verso) return;
+    const k = 1 / (110 * FT.zoom);
+    FT.x = Math.max(-1, Math.min(1, ini.x - (e.clientX - ini.px) * k));
+    FT.y = Math.max(-1, Math.min(1, ini.y - (e.clientY - ini.py) * k));
+    $("#ft-x").value = FT.x; $("#ft-y").value = FT.y;
+    ftDesenhar();
+  };
+  alvo.onpointerup = alvo.onpointercancel = () => { ini = null; };
+}
+async function ftSalvar() {
+  const dados = $("#ft-canvas").toDataURL("image/jpeg", 0.82);
+  try { await API("PUT", `/api/admin/fotos/${FT.id}`, { dados }); CARDS.dados = null; await renderAdmin("fotos"); }
+  catch (e) { $("#ft-msg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+async function ftExcluir() {
+  if (!confirm("Remover a foto?")) return;
+  await API("DELETE", `/api/admin/fotos/${FT.id}`); CARDS.dados = null; renderAdmin("fotos");
+}
+
+/* ---------------------------------------------------------------- times do dia (público) */
+function renderTimesDoDia() {
+  if (!DADOS) return;
+  const esc_ = DADOS.jogos.filter(j => j.status === "escalado").sort((a, b) => b.data.localeCompare(a.data))[0];
+  const alvo = $("#times-dia");
+  if (esc_ && !location.hash && !renderTimesDoDia.jaAbriu) { renderTimesDoDia.jaAbriu = true; abrirAba("hoje"); }
+  if (!esc_) { alvo.innerHTML = `<div class="card"><p class="note">Os times do próximo jogo aparecem aqui assim que forem sorteados.</p></div>`; return; }
+  const nome = Object.fromEntries(DADOS.jogadores.map(j => [j.id, j]));
+  const ps = DADOS.participacoes.filter(p => p.jogo_id === esc_.id);
+  const [y, m, d] = esc_.data.split("-");
+  const time = (t, k) => {
+    const lt = ps.filter(p => p.time === t).sort((a, b) => a.ordem - b.ordem);
+    const li = p => { const j = nome[p.jogador_id] || {}; return `<li><span class="${j.tipo === "Enxerto" ? "conv" : ""}">${esc(j.nome)}</span><span class="num">${p.camisa ?? ""}</span></li>`; };
+    const gol = lt.filter(p => p.goleiro), tit = lt.filter(p => !p.goleiro && p.titular !== 0), res = lt.filter(p => !p.goleiro && p.titular === 0);
+    return `<div class="card time-card ${k}"><h3>${t}</h3>
+      <div class="papel">🧤 Goleiro</div><ul class="tl">${gol.map(li).join("") || "<li>—</li>"}</ul>
+      <div class="papel">Titulares</div><ul class="tl">${tit.map(li).join("")}</ul>
+      ${res.length ? `<div class="papel">Reservas</div><ul class="tl">${res.map(li).join("")}</ul>` : ""}</div>`;
+  };
+  alvo.innerHTML = `<p class="note">Jogo de ${d}/${m}/${y}. Enxertos em <span class="conv">laranja</span>.</p>
+    <div class="times">${time("Amarelo", "amarelo")}${time("Preto", "preto")}</div>`;
+}
+
+const TIPOS_REGRA = {
+  nunca_juntos: ["Nunca juntos", 2], sempre_juntos: ["Sempre juntos", 2],
+  pref_separados: ["Preferencialmente separados", 2], pref_juntos: ["Preferencialmente juntos", 2],
+  sempre_amarelo: ["Sempre no Amarelo", 1], sempre_preto: ["Sempre no Preto", 1],
+  pref_amarelo: ["Preferencialmente no Amarelo", 1], pref_preto: ["Preferencialmente no Preto", 1],
+  grupo_espalhado: ["Grupo: nunca todos no mesmo time", 4],
+};
+const OPCOES_SORTEIO = [
+  ["rodizio_banco", "Rodízio do banco", "Quem foi reserva no jogo anterior começa como titular."],
+  ["dividir_convidados", "Espalhar enxertos", "Os enxertos ficam divididos entre os dois times."],
+  ["equilibrar_atributos", "Equilibrar atributos", "Além da nota geral, equilibra cada atributo (velocidade, defesa...). Só faz efeito depois da avaliação de atributos."],
+];
+async function admRegras(c) {
+  const [{ regras }, { jogadores }, { config }] = await Promise.all([API("GET", "/api/admin/regras"), API("GET", "/api/admin/jogadores"), API("GET", "/api/admin/config")]);
+  const conf = Object.fromEntries(config.map(x => [x.chave, x.valor]));
+  const opts = `<option value="">—</option>` + jogadores.filter(j => j.ativo).map(j => `<option value="${j.id}">${esc(j.nome)}</option>`).join("");
+  const desc = r => { const n = r.nomes.map(x => `<b>${esc(x)}</b>`); return TIPOS_REGRA[r.regra][1] === 1 ? n[0] : r.regra === "grupo_espalhado" ? n.join(", ") : `${n[0]} e ${n[1]}`; };
+  c.innerHTML = `<div class="card"><h3>Regras entre jogadores</h3>
+    <p class="note"><b>Obrigatórias</b> (nunca, sempre, grupo): só são quebradas se for impossível cumprir.
+      <b>Preferenciais</b>: o sorteio segue, mas abre mão quando deixariam os times desequilibrados. Nos dois casos aparece um aviso.</p>
+    <div class="form-grid">
+      <label class="campo"><span>Regra</span><select id="rg-r" onchange="rgCampos()">${Object.entries(TIPOS_REGRA).map(([k, [t]]) => `<option value="${k}">${t}</option>`).join("")}</select></label>
+      ${[1, 2, 3, 4].map(n => `<label class="campo rg-j" data-n="${n}"><span>Jogador ${n}</span><select id="rg-${n}">${opts}</select></label>`).join("")}
+      <button class="btn ok" onclick="admCriarRegra()">Adicionar</button>
+    </div><div id="rg-msg"></div>
+    <div class="tbl" style="margin-top:14px"><table class="lista-adm"><thead><tr><th>Jogadores</th><th>Regra</th><th></th></tr></thead><tbody>
+      ${regras.map(r => `<tr><td>${desc(r)}</td><td>${TIPOS_REGRA[r.regra][0]}</td>
+        <td class="acoes"><button class="btn perigo peq" onclick="admExcluirRegra(${r.id})">Excluir</button></td></tr>`).join("") || `<tr><td colspan="3" class="note">Nenhuma regra.</td></tr>`}
+    </tbody></table></div></div>
+  <div class="card"><h3>Opções do sorteio</h3>
+    ${OPCOES_SORTEIO.map(([k, t, d]) => `<label class="cv-item ${conf[k] !== "0" ? "on" : ""}" style="margin-bottom:6px"><input type="checkbox" ${conf[k] !== "0" ? "checked" : ""} onchange="admOpcaoSorteio('${k}', this.checked)">
+      <span>${t}</span><small>${d}</small></label>`).join("")}
+  </div>`;
+  rgCampos();
+}
+function rgCampos() {
+  const qtd = TIPOS_REGRA[$("#rg-r").value][1];
+  document.querySelectorAll(".rg-j").forEach(l => { l.style.display = +l.dataset.n > qtd ? "none" : ""; });
+  $(".rg-j[data-n='1'] span").textContent = qtd === 1 ? "Jogador" : "Jogador 1";
+}
+async function admOpcaoSorteio(k, on) { await API("PUT", "/api/admin/config", { [k]: on ? 1 : 0 }); renderAdmin("regras"); }
+async function admCriarRegra() {
+  const qtd = TIPOS_REGRA[$("#rg-r").value][1];
+  const jogadores = [1, 2, 3, 4].filter(n => n <= qtd).map(n => $("#rg-" + n).value).filter(Boolean);
+  try { await API("POST", "/api/admin/regras", { regra: $("#rg-r").value, jogadores }); renderAdmin("regras"); }
+  catch (e) { $("#rg-msg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+async function admExcluirRegra(id) { if (confirm("Excluir esta regra?")) { await API("DELETE", "/api/admin/regras/" + id); renderAdmin("regras"); } }
+
+const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+async function admConfig(c) {
+  const { config } = await API("GET", "/api/admin/config");
+  c.innerHTML = `<div class="card">
+    <p class="note">Valores usados nos rankings, na nota dos jogadores e no sorteio. Frações: 0,30 = 30%.</p>
+    ${config.map(x => x.chave === "dias_jogo"
+      ? `<div class="cfg-row cfg-dias"><div><b>Dias de jogo</b><small>usados para sugerir a data do sorteio</small></div>
+          <div class="dias">${DIAS_SEMANA.map((d, i) => `<label><input type="checkbox" data-dia="${i}" ${String(x.valor).split(",").includes(String(i)) ? "checked" : ""}>${d}</label>`).join("")}</div></div>`
+      : `<div class="cfg-row"><div><b>${esc(x.descricao || x.chave)}</b><small>${esc(x.chave)}</small></div>
+      <input data-k="${esc(x.chave)}" value="${esc(x.valor)}" inputmode="decimal"></div>`).join("")}
+    <button class="btn ok" style="margin-top:12px" onclick="admSalvarConfig()">Salvar configurações</button><div id="cfg-msg"></div></div>`;
+}
+async function admSalvarConfig() {
+  const b = {};
+  document.querySelectorAll(".cfg-row input[data-k]").forEach(i => b[i.dataset.k] = i.value.replace(",", "."));
+  const dias = [...document.querySelectorAll(".cfg-dias input:checked")].map(i => i.dataset.dia);
+  if (document.querySelector(".cfg-dias")) b.dias_jogo = dias.join(",");
+  try { await API("PUT", "/api/admin/config", b); $("#cfg-msg").innerHTML = `<div class="msg ok">Salvo.</div>`; iniciarEstatisticas(); }
+  catch (e) { $("#cfg-msg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+}
+
+async function admLog(c) {
+  const { log } = await API("GET", "/api/admin/log");
+  const nomes = { pin_criado: "criou o PIN", entrou: "entrou", pin_errado: "errou o PIN", aprovar: "foi aprovado", bloquear: "foi bloqueado",
+    desbloquear: "foi desbloqueado", resetar: "teve o PIN resetado", "tornar-admin": "virou administrador", "tornar-jogador": "deixou de ser administrador" };
+  c.innerHTML = `<div class="card"><div class="tbl"><table class="lista-adm"><thead><tr><th>Quando</th><th>Jogador</th><th>Evento</th></tr></thead><tbody>
+    ${log.map(l => `<tr><td>${dataHora(l.quando)}</td><td>${esc(l.nome || "—")}</td><td>${nomes[l.evento] || esc(l.evento)}</td></tr>`).join("") || `<tr><td colspan="3" class="note">Nada registrado ainda.</td></tr>`}
+    </tbody></table></div></div>`;
+}
+
+/* ---------------------------------------------------------------- início */
+(async () => {
+  await carregarEu();
+  const inicial = location.hash.slice(1) || "classif";
+  abrirAba(inicial);
+  iniciarEstatisticas();
+})();
