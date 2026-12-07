@@ -37,7 +37,8 @@ function percentil(valor, lista) {
 }
 
 export function faixaDe(overall, cfg) {
-  if (overall == null) return "sem";
+  // sem nota ainda: no modo padrão o card já sai amarelo e preto; no modo de 4 faixas fica cinza ("sem")
+  if (overall == null) return Number(cfg.cards_faixas ?? 0) ? "sem" : "padrao";
   if (overall >= Number(cfg.faixa_destaque ?? 85)) return "destaque";
   if (!Number(cfg.cards_faixas ?? 0)) return "padrao";
   if (overall >= Number(cfg.faixa_ouro ?? 75)) return "ouro";
