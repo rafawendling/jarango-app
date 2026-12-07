@@ -298,10 +298,12 @@ ul.tl .num{color:var(--muted);font-weight:500}
 .chk{display:flex;align-items:center;gap:8px;font-size:14px;padding:9px 0}.chk input{width:18px;height:18px}
 
 /* ===================================================== cards: padrão (camisa amarela) e destaque (noite dourada) */
-.cd.faixa-padrao{--tx:#fff;--caixa:rgba(255,255,255,.16)}
-.faixa-padrao .cd-frente{background:#161616 url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 300 430%22 preserveAspectRatio=%22none%22%3E %3Crect width=%22300%22 height=%22430%22 fill=%22%23f2e500%22/%3E %3Cpath fill=%22%23161616%22 d=%22M0 228 L14 226 L22 231 L40 225 L58 230 L80 224 L104 229 L126 223 L150 228 L176 224 L198 230 L222 224 L246 229 L270 223 L288 228 L300 225 L300 430 L0 430Z%22/%3E %3Cpath fill=%22%231f7a4d%22 d=%22M0 132 L18 128 L30 134 L52 127 L78 133 L100 126 L124 132 L150 127 L172 133 L196 126 L220 131 L246 125 L268 132 L300 128 L300 236 L292 236 L292 262 Q289 268 286 262 L286 236 L262 236 L262 300 Q258 308 254 300 L254 236 L230 236 L230 252 Q227 258 224 252 L224 236 L182 236 L182 276 Q178 283 174 276 L174 236 L118 236 L118 258 Q115 264 112 258 L112 236 L74 236 L74 318 Q70 326 66 318 L66 236 L40 236 L40 268 Q37 274 34 268 L34 236 L16 236 L16 290 Q12 297 8 290 L8 236 L0 236Z%22/%3E %3Cg fill=%22%23161616%22%3E%3Ccircle cx=%22232%22 cy=%22112%22 r=%223.5%22/%3E%3Ccircle cx=%22244%22 cy=%22104%22 r=%222%22/%3E%3Ccircle cx=%22222%22 cy=%2298%22 r=%221.6%22/%3E%3Ccircle cx=%22252%22 cy=%22118%22 r=%221.8%22/%3E%3Ccircle cx=%2240%22 cy=%2296%22 r=%222.4%22/%3E%3Ccircle cx=%2252%22 cy=%22108%22 r=%221.5%22/%3E%3C/g%3E %3Cg fill=%22%23f2e500%22%3E%3Ccircle cx=%22146%22 cy=%22160%22 r=%223%22/%3E%3Ccircle cx=%22158%22 cy=%22168%22 r=%221.8%22/%3E%3Ccircle cx=%22138%22 cy=%22172%22 r=%221.5%22/%3E%3C/g%3E %3C/svg%3E") 0 0/100% 100% no-repeat}
-.faixa-padrao .cd-frente .cd-brilho{background:repeating-linear-gradient(115deg,rgba(255,255,255,0) 0 18px,rgba(255,255,255,.05) 18px 20px)}
-.faixa-padrao .cd-topo{background:rgba(22,22,22,.78)}
+.cd.faixa-padrao{--tx:#161616;--caixa:rgba(255,255,255,.16)}
+.faixa-padrao .cd-frente{background:#f2e500 url("/img/fundo-camisa.svg") 0 0/100% 100% no-repeat}
+.faixa-padrao .cd-frente .cd-brilho{display:none}
+.faixa-padrao .cd-frente::before{border-color:rgba(22,22,22,.35)}
+.faixa-padrao .cd-frente .cd-foto{box-shadow:0 0 0 3px #fff,0 0 0 4.5px #161616,0 6px 16px rgba(0,0,0,.35)}
+.faixa-padrao .cd-topo{background:rgba(255,250,190,.9);box-shadow:0 0 0 1.5px #161616,0 2px 8px rgba(0,0,0,.25)}
 .faixa-padrao .cd-esc{background:transparent;box-shadow:none;padding:0;width:52px;height:52px;right:14px;top:18px;filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
 .cd.faixa-destaque{--tx:#f4cf63;--caixa:rgba(244,207,99,.12)}
 .faixa-destaque .cd-face{background:radial-gradient(circle at 30% 15%,#3a3f49 0%,#1d2026 45%,#0c0d10 100%);box-shadow:inset 0 0 0 3px #f4cf63,0 0 22px rgba(244,207,99,.4),0 14px 32px rgba(0,0,0,.5)}

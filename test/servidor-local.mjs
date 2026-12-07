@@ -8,7 +8,7 @@ import worker from "../src/index.js";
 import { criarD1 } from "./d1-local.mjs";
 
 const PUB = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
-const TIPOS = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".webmanifest": "application/manifest+json" };
+const TIPOS = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
 const PORTA = Number(process.env.PORT || 8787);
 
 const env = {
